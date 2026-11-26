@@ -28,32 +28,41 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   } else if (request.action === 'FORM_DETECTED') {
     // Show badge when a form is detected on the page
     chrome.action.setBadgeText({ text: String(request.fieldCount), tabId: sender.tab?.id });
-    chrome.action.setBadgeBackgroundColor({ color: request.isJobPage ? '#4285F4' : '#6366f1', tabId: sender.tab?.id });
+    chrome.action.setBadgeBackgroundColor({ color: request.isJobPage ? '#1d5fbf' : '#141414', tabId: sender.tab?.id });
 
   } else if (request.action === 'FORM_CLEARED') {
     // Clear badge when no form is present
     if (sender.tab?.id) chrome.action.setBadgeText({ text: '', tabId: sender.tab.id });
 
   } else if (request.action === 'GENERATE_ANSWER') {
+    // Failures come back as { error }, never as an "answer": an error string
+    // returned as the answer used to be pasted straight into the form.
     chrome.storage.local.get(['token'], (result) => {
+      if (!result.token) {
+        sendResponse({ error: 'Sign in from the CareerAI toolbar button first.' });
+        return;
+      }
       fetch(`${API_BASE}/api/ai/generate-answer`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${result.token}`,
         },
+        // No placeholders: the server writes "Not specified" for anything
+        // missing, rather than telling the model every job is at "Company".
         body: JSON.stringify({
           question: request.question,
-          jobTitle: request.jobTitle || 'Software Engineer',
-          company: request.company || 'Company',
+          jobTitle: request.jobTitle || undefined,
+          company: request.company || undefined,
         }),
       })
-        .then(res => res.json())
-        .then(data => sendResponse({ answer: data.answer }))
-        .catch(err => {
-          console.error(err);
-          sendResponse({ answer: 'Error generating answer. Try again.' });
-        });
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 401) return sendResponse({ error: 'Your CareerAI session expired. Sign in again.' });
+          if (!res.ok || !data.answer) return sendResponse({ error: 'Could not draft an answer. Try again.' });
+          sendResponse({ answer: data.answer });
+        })
+        .catch(() => sendResponse({ error: 'Could not reach CareerAI. Try again.' }));
     });
     return true; // async response
   }

@@ -1,14 +1,17 @@
-console.log('AI Job Assistant Content Script Loaded');
-
-// Host of the React dashboard (e.g. "localhost:5173"), derived from shared config.
-const WEB_HOST = (typeof WEB_BASE !== 'undefined' ? WEB_BASE : 'http://localhost:5173').replace(/^https?:\/\//, '');
+// Origin of the React dashboard, from shared config. Compared exactly: a
+// substring test on the URL let any page with the dashboard's host somewhere
+// in its query string pose as the dashboard and ask for the user's token.
+const WEB_ORIGIN = new URL(typeof WEB_BASE !== 'undefined' ? WEB_BASE : 'http://localhost:5173').origin;
+const ON_DASHBOARD = window.location.origin === WEB_ORIGIN;
 
 // ══════════════════════════════════════════════════
 // ── SECTION 1: Sync Bridge (dashboard page only) ──
 // ══════════════════════════════════════════════════
-if (window.location.href.includes(WEB_HOST)) {
+if (ON_DASHBOARD) {
 
   window.addEventListener('message', (event) => {
+    // Only the dashboard's own window, never an iframe or another origin.
+    if (event.source !== window || event.origin !== WEB_ORIGIN) return;
     if (event.data?.type === 'LOGIN' && event.data.token) {
       chrome.storage.local.set({ token: event.data.token, userid: event.data.userid });
     } else if (event.data?.type === 'LOGOUT') {
@@ -20,7 +23,7 @@ if (window.location.href.includes(WEB_HOST)) {
 
   function pushSyncToPage() {
     chrome.storage.local.get(['token', 'userid'], (result) => {
-      window.postMessage({ type: 'EXTENSION_SYNC', token: result.token || null, userid: result.userid || null }, '*');
+      window.postMessage({ type: 'EXTENSION_SYNC', token: result.token || null, userid: result.userid || null }, WEB_ORIGIN);
     });
   }
 
@@ -36,11 +39,11 @@ if (window.location.href.includes(WEB_HOST)) {
 // ── SECTION 2: Form Detection, Autofill & AI Engine ──
 // ══════════════════════════════════════════════════════
 
-if (!window.location.href.includes(WEB_HOST)) {
+if (!ON_DASHBOARD) {
 
   const STYLE_ID = 'jobai-styles';
   let formDetected = false;
-  let dismissed = false;   // per-page: set when user clicks ✕
+  let dismissed = false;   // per-page: set when the user closes the bar
   let barDisabled = false; // global: persistent off-switch from the popup toggle
   let floatingBar = null;
   let lastMatchData = null;
@@ -58,24 +61,89 @@ if (!window.location.href.includes(WEB_HOST)) {
     }
   });
 
-  // ── Inject global styles ──
+  // ── Styles ──
+  // Only the field highlights live in the page's own stylesheet. Everything we
+  // draw (bar, save prompt, answer buttons) sits in a shadow root, so a site's
+  // `button { … }` rules can't restyle it and ours can't leak into the site.
   function injectStyles() {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      @keyframes jobai-slide-in { from { transform: translateY(80px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-      @keyframes jobai-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(53,37,205,0.4); } 50% { box-shadow: 0 0 0 6px rgba(53,37,205,0); } }
-      /* CareerAI: filled = secondary teal, unfilled = tertiary amber */
-      .jobai-filled { outline: 2px solid #00687a !important; outline-offset: -1px; background-color: #d7f7ff !important; }
-      .jobai-unfilled { outline: 2px dashed #885500 !important; outline-offset: -1px; background-color: #fff4e2 !important; }
-      .jobai-field-btn { position:absolute; right:4px; top:50%; transform:translateY(-50%); background:linear-gradient(135deg,#3525cd,#00687a); color:white; border:none; padding:3px 8px; border-radius:6px; font-size:10px; font-weight:700; cursor:pointer; font-family:Inter,sans-serif; z-index:999999; opacity:0.9; }
-      .jobai-field-btn:hover { opacity:1; transform:translateY(-50%) scale(1.05); }
-      .jobai-ai-btn { display:inline-flex; align-items:center; gap:4px; margin-top:6px; padding:7px 14px; background:linear-gradient(135deg,#3525cd,#00687a); color:white; border:none; border-radius:10px; cursor:pointer; font-size:12px; font-weight:700; font-family:Inter,sans-serif; transition:all 0.2s; }
-      .jobai-ai-btn:hover { transform:scale(1.03); box-shadow:0 4px 12px rgba(87,223,254,0.5); }
-      .jobai-save-prompt { position:fixed; bottom:80px; right:20px; z-index:2147483647; background:#f8f9ff; border-radius:16px; padding:16px; box-shadow:0 8px 32px rgba(53,37,205,0.15); border:1px solid #c7c4d8; font-family:Inter,sans-serif; max-width:320px; animation:jobai-slide-in 0.3s ease; }
+      .jobai-filled { outline: 2px solid #1d5fbf !important; outline-offset: 1px !important; }
+      .jobai-unfilled { outline: 2px dashed #92400e !important; outline-offset: 1px !important; }
     `;
-    document.head.appendChild(style);
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  // Same palette as the web app: ink, greys, one blue, one red.
+  const UI_CSS = `
+    :host { all: initial; }
+    * { box-sizing: border-box; margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .card {
+      position: fixed; right: 16px; z-index: 2147483647;
+      width: min(380px, calc(100vw - 32px)); padding: 12px;
+      background: #ffffff; color: #0a0a0a;
+      border: 1px solid #e6e6e6; border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.06);
+      transition: opacity 200ms cubic-bezier(0.23,1,0.32,1), transform 200ms cubic-bezier(0.23,1,0.32,1);
+      @starting-style { opacity: 0; transform: translateY(8px); }
+    }
+    .bar { bottom: 16px; display: flex; align-items: center; gap: 12px; }
+    .prompt { bottom: 84px; }
+    .mark { flex: none; width: 28px; height: 28px; display: block; }
+    .text { flex: 1; min-width: 0; }
+    .title { font-size: 13px; line-height: 18px; font-weight: 600; }
+    .status { font-size: 12px; line-height: 16px; color: #6b6b6b; font-variant-numeric: tabular-nums;
+              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .status.bad { color: #c4242a; }
+    .note { margin-top: 4px; font-size: 12px; line-height: 16px; color: #6b6b6b; }
+    .value { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: #f4f4f4;
+             font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+    .row { display: flex; gap: 8px; margin-top: 12px; }
+    .row .btn { flex: 1; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+           height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px;
+           font-size: 13px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap;
+           transition: background-color 120ms ease, transform 120ms ease; }
+    .btn:active:not(:disabled) { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .primary { background: #141414; color: #ffffff; }
+    .primary:hover:not(:disabled) { background: #000000; }
+    .quiet { background: #ffffff; color: #0a0a0a; border-color: #e6e6e6; }
+    .quiet:hover:not(:disabled) { background: #eeeeee; }
+    .icon { width: 32px; padding: 0; background: transparent; color: #6b6b6b; }
+    .icon:hover { background: #eeeeee; color: #0a0a0a; }
+    .assist { display: flex; gap: 6px; margin-top: 6px; }
+    :focus-visible { outline: 2px solid #1d5fbf; outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  `;
+
+  const MARK_SVG = '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7.5" fill="#141414"/><rect x="5.5" y="17" width="5" height="7" rx="2.5" fill="#f8f8f8"/><rect x="13.5" y="12.5" width="5" height="11.5" rx="2.5" fill="#f8f8f8"/><rect x="21.5" y="8" width="5" height="16" rx="2.5" fill="#1d5fbf"/></svg>';
+  const CLOSE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>';
+
+  // A host element with its own shadow root and our stylesheet inside it.
+  function makeHost(id) {
+    const host = document.createElement('div');
+    if (id) host.id = id;
+    const root = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = UI_CSS;
+    root.appendChild(style);
+    return { host, root };
+  }
+
+  // Small element builder. Text always goes through textContent, never
+  // innerHTML: labels and values come from the page and the user.
+  function el(tag, props = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') node.className = v;
+      else if (k === 'text') node.textContent = v;
+      else node.setAttribute(k, v);
+    }
+    for (const c of [].concat(children)) if (c) node.appendChild(c);
+    return node;
   }
 
   // ── Form Scanning ──
@@ -95,7 +163,7 @@ if (!window.location.href.includes(WEB_HOST)) {
 
   function findLabel(input) {
     if (input.id) {
-      const label = document.querySelector(`label[for="${input.id}"]`);
+      const label = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
       if (label) return label.textContent.trim();
     }
     const parentLabel = input.closest('label');
@@ -105,27 +173,49 @@ if (!window.location.href.includes(WEB_HOST)) {
   }
 
   // ── Autofill with visual feedback ──
+  const UNFILLABLE = new Set(['hidden', 'file', 'checkbox', 'radio', 'submit', 'button', 'image', 'reset']);
+
+  // Sites built with React (Lever, Ashby, many Workday pages) track input
+  // values themselves; a plain `el.value = x` is overwritten on the next
+  // render. Writing through the prototype's native setter, then firing input
+  // and change, is what React listens for.
+  function setFieldValue(input, value) {
+    let v = String(value);
+    if (input.tagName === 'SELECT') {
+      const want = v.trim().toLowerCase();
+      const opt = Array.from(input.options).find(
+        (o) => o.value.toLowerCase() === want || o.text.trim().toLowerCase() === want
+      );
+      if (!opt) return false;
+      v = opt.value;
+    }
+    const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype
+      : input.tagName === 'SELECT' ? HTMLSelectElement.prototype
+      : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, v);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }
+
+  function flash(input, cls) {
+    input.classList.add(cls);
+    setTimeout(() => input.classList.remove(cls), 5000);
+  }
+
   function autofillForms(data) {
+    injectStyles();
     let filled = 0;
-    const inputs = document.querySelectorAll('input:not([type="hidden"]), select, textarea');
-    inputs.forEach(input => {
+    document.querySelectorAll('input, select, textarea').forEach((input) => {
+      if (input.tagName === 'INPUT' && UNFILLABLE.has(input.type)) return;
       const key = input.name || input.id;
       if (!key) return;
-
-      if (data[key]) {
-        input.value = data[key];
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+      if (data[key] && setFieldValue(input, data[key])) {
         input.classList.remove('jobai-unfilled');
-        input.classList.add('jobai-filled');
-        setTimeout(() => input.classList.remove('jobai-filled'), 5000);
+        flash(input, 'jobai-filled');
         filled++;
-      } else {
-        // Mark unfilled fields
-        if (!input.value) {
-          input.classList.add('jobai-unfilled');
-          setTimeout(() => input.classList.remove('jobai-unfilled'), 5000);
-        }
+      } else if (!input.value) {
+        flash(input, 'jobai-unfilled');
       }
     });
     return filled;
@@ -162,29 +252,29 @@ if (!window.location.href.includes(WEB_HOST)) {
 
   function showFloatingBar(fieldCount, isJobPage) {
     if (floatingBar) return;
-    floatingBar = document.createElement('div');
-    floatingBar.id = 'jobai-floating-bar';
-    floatingBar.innerHTML = `
-      <div style="display:flex;align-items:center;gap:10px;">
-        <div style="width:36px;height:36px;background:linear-gradient(135deg,#3525cd,#00687a);border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-        </div>
-        <div>
-          <div style="font-weight:700;font-size:13px;color:#0b1c30;font-family:Geist,Inter,sans-serif;">${isJobPage ? '🎯 Job Application Detected' : '📝 Form Detected'}</div>
-          <div style="font-size:11px;color:#464555;" id="jobai-status-text">${fieldCount} fields found</div>
-        </div>
-      </div>
-      <div style="display:flex;gap:6px;">
-        <button id="jobai-autofill-btn" style="background:linear-gradient(135deg,#3525cd,#00687a);color:white;border:none;padding:8px 16px;border-radius:10px;font-weight:700;font-size:12px;cursor:pointer;font-family:Geist,Inter,sans-serif;transition:all 0.2s;">✨ Autofill</button>
-        <button id="jobai-dismiss-btn" style="background:#e5eeff;color:#464555;border:none;padding:8px 12px;border-radius:10px;font-weight:600;font-size:12px;cursor:pointer;font-family:Inter,sans-serif;">✕</button>
-      </div>
-    `;
-    floatingBar.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:2147483647;background:rgba(248,249,255,0.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-radius:16px;padding:14px 18px;box-shadow:0 8px 32px rgba(53,37,205,0.15),0 2px 8px rgba(0,0,0,0.06);border:1px solid #c7c4d8;display:flex;align-items:center;justify-content:space-between;gap:16px;font-family:Inter,-apple-system,sans-serif;min-width:360px;animation:jobai-slide-in 0.4s cubic-bezier(0.16,1,0.3,1);';
+    const { host, root } = makeHost('jobai-floating-bar');
+    floatingBar = host;
 
-    document.body.appendChild(floatingBar);
+    const mark = el('span');
+    mark.innerHTML = MARK_SVG; // static markup, no page data
+    const close = el('button', { class: 'btn icon', type: 'button', 'aria-label': 'Close CareerAI bar' });
+    close.innerHTML = CLOSE_SVG;
+    const fill = el('button', { class: 'btn primary', type: 'button', id: 'jobai-autofill-btn', text: 'Autofill' });
 
-    document.getElementById('jobai-autofill-btn').addEventListener('click', triggerAutofill);
-    document.getElementById('jobai-dismiss-btn').addEventListener('click', () => {
+    root.appendChild(el('div', { class: 'card bar', role: 'region', 'aria-label': 'CareerAI' }, [
+      mark.firstChild,
+      el('div', { class: 'text' }, [
+        el('div', { class: 'title', text: isJobPage ? 'Application form' : 'Form on this page' }),
+        el('div', { class: 'status', id: 'jobai-status-text', 'aria-live': 'polite',
+                    text: `${fieldCount} field${fieldCount === 1 ? '' : 's'} found` }),
+      ]),
+      fill,
+      close,
+    ]));
+    document.body.appendChild(host);
+
+    fill.addEventListener('click', triggerAutofill);
+    close.addEventListener('click', () => {
       removeFloatingBar();
       formDetected = false;
       dismissed = true;   // don't let the MutationObserver bring it back on this page
@@ -196,52 +286,72 @@ if (!window.location.href.includes(WEB_HOST)) {
     if (floatingBar) { floatingBar.remove(); floatingBar = null; }
   }
 
-  function triggerAutofill() {
-    const btn = document.getElementById('jobai-autofill-btn');
-    const status = document.getElementById('jobai-status-text');
-    if (btn) btn.textContent = '⏳ Filling...';
+  function barParts() {
+    const root = floatingBar?.shadowRoot;
+    return {
+      btn: root?.getElementById('jobai-autofill-btn'),
+      status: root?.getElementById('jobai-status-text'),
+    };
+  }
 
-    const fieldDetails = scanForms();
-    const fields = fieldDetails.map(f => f.name || f.id).filter(f => f);
+  const AUTOFILL_ERRORS = {
+    'signed-out': 'Sign in from the CareerAI toolbar button first.',
+    network: 'Could not reach CareerAI. Try again.',
+  };
 
-    chrome.storage.local.get(['token', 'customFields'], (result) => {
-      fetch(`${API_BASE}/api/ai/match-fields`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${result.token}` },
-        body: JSON.stringify({ fields, fieldDetails }),
-      })
-        .then(res => res.json())
-        .then(data => {
-          lastMatchData = data;
+  // The one autofill path, used by the bar and by the toolbar popup alike.
+  // Resolves to { filled, total } or { error }.
+  function runAutofill() {
+    return new Promise((resolve) => {
+      const fieldDetails = scanForms();
+      const fields = fieldDetails.map((f) => f.name || f.id).filter(Boolean);
 
-          // ── Adaptive learning payoff: fill gaps with values the user saved
-          // on previous applications. Backend matches win; customFields only
-          // fill fields the backend left empty (null/blank). ──
-          const merged = { ...data.matchedData };
-          const customFields = result.customFields || {};
-          for (const [key, value] of Object.entries(customFields)) {
-            if (!merged[key]) merged[key] = value;
-          }
-
-          const filled = autofillForms(merged);
-          if (btn) {
-            btn.textContent = `✅ ${filled}/${data.stats?.total || 0}`;
-            setTimeout(() => { btn.textContent = '✨ Autofill'; }, 4000);
-          }
-          if (status) status.textContent = `${filled} filled, ${(data.stats?.total || 0) - filled} need attention`;
-          // Start adaptive learning after fill
-          setTimeout(startAdaptiveLearning, 2000);
+      chrome.storage.local.get(['token', 'customFields'], (result) => {
+        if (!result.token) return resolve({ error: 'signed-out' });
+        fetch(`${API_BASE}/api/ai/match-fields`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${result.token}` },
+          body: JSON.stringify({ fields, fieldDetails }),
         })
-        .catch(() => {
-          if (btn) { btn.textContent = '❌ Error'; setTimeout(() => { btn.textContent = '✨ Autofill'; }, 3000); }
-        });
+          .then(async (res) => {
+            if (res.status === 401) return resolve({ error: 'signed-out' });
+            if (!res.ok) throw new Error(String(res.status));
+            const data = await res.json();
+            lastMatchData = data;
+
+            // Adaptive learning payoff: values the user saved on earlier
+            // applications fill only what the server left empty.
+            const merged = { ...data.matchedData };
+            for (const [key, value] of Object.entries(result.customFields || {})) {
+              if (!merged[key]) merged[key] = value;
+            }
+
+            const filled = autofillForms(merged);
+            setTimeout(startAdaptiveLearning, 2000);
+            resolve({ filled, total: data.stats?.total ?? fields.length });
+          })
+          .catch(() => resolve({ error: 'network' }));
+      });
     });
   }
 
-  // ══════════════════════════════════════
-  // ── Point 7: Adaptive Learning ──
-  // ══════════════════════════════════════
+  async function triggerAutofill() {
+    const { btn, status } = barParts();
+    if (btn) { btn.disabled = true; btn.textContent = 'Filling…'; }
+    const result = await runAutofill();
+    const now = barParts();
+    if (now.btn) { now.btn.disabled = false; now.btn.textContent = 'Autofill'; }
+    if (now.status) {
+      now.status.classList.toggle('bad', Boolean(result.error));
+      now.status.textContent = result.error
+        ? AUTOFILL_ERRORS[result.error]
+        : `${result.filled} of ${result.total} filled. Dashed ones need you.`;
+    }
+    return result;
+  }
 
+  // ── Adaptive learning ──
+  // When the user types into a field we could not fill, offer to remember it.
   function startAdaptiveLearning() {
     const inputs = document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea');
 
@@ -249,16 +359,14 @@ if (!window.location.href.includes(WEB_HOST)) {
       if (input.dataset.jobaiTracked) return;
       input.dataset.jobaiTracked = 'true';
 
-      // Track when user manually types in a field we couldn't fill
       input.addEventListener('blur', () => {
         const key = input.name || input.id;
         if (!key || !input.value.trim()) return;
 
-        // Only prompt for fields the backend couldn't match AND that we haven't
-        // already learned (avoid re-asking about a value already saved).
+        // Only for fields the backend couldn't match and we haven't learned yet.
         if (lastMatchData?.matchedData && !lastMatchData.matchedData[key]) {
           chrome.storage.local.get(['customFields'], ({ customFields }) => {
-            if (customFields && customFields[key]) return; // already learned
+            if (customFields && customFields[key]) return;
             showSavePrompt(key, input.value.trim(), findLabel(input));
           });
         }
@@ -267,109 +375,93 @@ if (!window.location.href.includes(WEB_HOST)) {
   }
 
   function showSavePrompt(fieldKey, value, label) {
-    // Don't show if already dismissed or a prompt is visible
-    if (document.querySelector('.jobai-save-prompt')) return;
+    if (document.getElementById('jobai-save-prompt')) return;
 
-    const prompt = document.createElement('div');
-    prompt.className = 'jobai-save-prompt';
-    prompt.innerHTML = `
-      <div style="font-weight:700;font-size:13px;color:#0b1c30;margin-bottom:8px;font-family:Geist,Inter,sans-serif;">💡 New Data Detected</div>
-      <div style="font-size:12px;color:#464555;margin-bottom:12px;">
-        You filled <b>"${label || fieldKey}"</b> with:<br>
-        <span style="background:#dad7ff;padding:2px 8px;border-radius:6px;font-weight:600;color:#3525cd;display:inline-block;margin-top:4px;">${value.substring(0, 50)}${value.length > 50 ? '...' : ''}</span>
-      </div>
-      <div style="font-size:11px;color:#777587;margin-bottom:10px;">Save this to your profile for future autofills?</div>
-      <div style="display:flex;gap:6px;">
-        <button id="jobai-save-yes" style="flex:1;background:linear-gradient(135deg,#3525cd,#00687a);color:white;border:none;padding:8px;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;">Save ✓</button>
-        <button id="jobai-save-no" style="flex:1;background:#e5eeff;color:#464555;border:none;padding:8px;border-radius:8px;font-weight:600;font-size:12px;cursor:pointer;">Skip</button>
-      </div>
-    `;
-    document.body.appendChild(prompt);
+    const { host, root } = makeHost('jobai-save-prompt');
+    const shown = value.length > 80 ? `${value.slice(0, 80)}…` : value;
+    const yes = el('button', { class: 'btn primary', type: 'button', text: 'Remember' });
+    const no = el('button', { class: 'btn quiet', type: 'button', text: 'Not now' });
+    const card = el('div', { class: 'card prompt', role: 'dialog', 'aria-label': 'Remember this answer' }, [
+      el('div', { class: 'title', text: `Remember "${label || fieldKey}"?` }),
+      el('div', { class: 'value', text: shown }),
+      el('p', { class: 'note', text: 'Saved in this browser and used the next time a form asks for it.' }),
+      el('div', { class: 'row' }, [yes, no]),
+    ]);
+    root.appendChild(card);
+    document.body.appendChild(host);
 
-    document.getElementById('jobai-save-yes').addEventListener('click', () => {
-      // Save to chrome.storage for future use
+    yes.addEventListener('click', () => {
       chrome.storage.local.get(['customFields'], (result) => {
         const customFields = result.customFields || {};
         customFields[fieldKey] = value;
         chrome.storage.local.set({ customFields }, () => {
-          prompt.innerHTML = '<div style="text-align:center;padding:8px;font-weight:700;color:#00687a;font-size:13px;">✅ Saved for future use!</div>';
-          setTimeout(() => prompt.remove(), 1500);
+          card.replaceChildren(el('div', { class: 'title', role: 'status', text: 'Saved for next time.' }));
+          setTimeout(() => host.remove(), 1500);
         });
       });
     });
-
-    document.getElementById('jobai-save-no').addEventListener('click', () => prompt.remove());
-    setTimeout(() => { if (prompt.parentNode) prompt.remove(); }, 15000);
+    no.addEventListener('click', () => host.remove());
+    setTimeout(() => host.remove(), 15000);
   }
 
-  // ══════════════════════════════════════════
-  // ── Point 8: AI Answer Generation ──
-  // ══════════════════════════════════════════
+  // Best guess at what the job is, from the page itself. Job boards put the
+  // role in the h1 and the employer in og:site_name; either may be missing.
+  function pageContext() {
+    const heading = document.querySelector('h1')?.textContent?.trim() || '';
+    const site = document.querySelector('meta[property="og:site_name"]')?.getAttribute('content')?.trim() || '';
+    return { jobTitle: heading.slice(0, 120), company: site.slice(0, 80) };
+  }
 
+  // ── AI answer drafting ──
+  // A small "Draft answer" control under each long-answer box.
   function injectAIAssistants() {
-    const textareas = document.querySelectorAll('textarea');
-    textareas.forEach(textarea => {
+    document.querySelectorAll('textarea').forEach(textarea => {
       if (textarea.dataset.jobaiAssisted) return;
       textarea.dataset.jobaiAssisted = 'true';
 
-      // Find the question label
       const questionText = findLabel(textarea) || textarea.placeholder || textarea.previousElementSibling?.textContent?.trim() || '';
       if (!questionText) return;
 
-      const wrapper = document.createElement('div');
-      wrapper.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;';
-
-      const btn = document.createElement('button');
-      btn.className = 'jobai-ai-btn';
-      btn.innerHTML = '✨ AI Suggest';
-
-      const editBtn = document.createElement('button');
-      editBtn.className = 'jobai-ai-btn';
-      editBtn.style.background = '#f3f4f6';
-      editBtn.style.color = '#374151';
-      editBtn.innerHTML = '✏️ Edit';
-      editBtn.style.display = 'none';
+      const { host, root } = makeHost();
+      host.style.display = 'block';
+      const btn = el('button', { class: 'btn quiet', type: 'button', text: 'Draft answer' });
+      const note = el('span', { class: 'status', 'aria-live': 'polite' });
+      note.style.alignSelf = 'center';
+      root.appendChild(el('div', { class: 'assist' }, [btn, note]));
 
       btn.addEventListener('click', (e) => {
         e.preventDefault();
-        btn.innerHTML = '⏳ Generating...';
-        btn.style.opacity = '0.7';
+        btn.disabled = true;
+        btn.textContent = 'Drafting…';
+        note.textContent = '';
+        note.classList.remove('bad');
 
-        chrome.runtime.sendMessage(
-          { action: 'GENERATE_ANSWER', question: questionText },
-          (response) => {
-            btn.style.opacity = '1';
-            if (response?.answer) {
-              textarea.value = response.answer;
-              textarea.dispatchEvent(new Event('input', { bubbles: true }));
-              textarea.classList.add('jobai-filled');
-              setTimeout(() => textarea.classList.remove('jobai-filled'), 5000);
-              btn.innerHTML = '✅ Generated';
-              editBtn.style.display = 'inline-flex';
-              setTimeout(() => { btn.innerHTML = '🔄 Regenerate'; }, 2000);
-            } else {
-              btn.innerHTML = '❌ Failed — Retry';
-              setTimeout(() => { btn.innerHTML = '✨ AI Suggest'; }, 3000);
-            }
+        chrome.runtime.sendMessage({ action: 'GENERATE_ANSWER', question: questionText, ...pageContext() }, (response) => {
+          btn.disabled = false;
+          if (response?.answer) {
+            setFieldValue(textarea, response.answer);
+            injectStyles();
+            textarea.classList.remove('jobai-unfilled');
+            flash(textarea, 'jobai-filled');
+            btn.textContent = 'Draft again';
+            note.textContent = 'Read it before you submit.';
+          } else {
+            btn.textContent = 'Draft answer';
+            note.classList.add('bad');
+            note.textContent = response?.error || 'Could not draft an answer.';
           }
-        );
+        });
       });
 
-      editBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        textarea.focus();
-        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-      });
-
-      wrapper.appendChild(btn);
-      wrapper.appendChild(editBtn);
-      textarea.parentNode.insertBefore(wrapper, textarea.nextSibling);
+      textarea.parentNode.insertBefore(host, textarea.nextSibling);
     });
   }
 
   // ── Message listener for popup ──
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if (request.action === 'SCAN_FORMS') {
+    if (request.action === 'RUN_AUTOFILL') {
+      triggerAutofill().then(sendResponse);
+    } else if (request.action === 'SCAN_FORMS') {
       sendResponse({ fields: scanForms() });
     } else if (request.action === 'AUTOFILL') {
       const filled = autofillForms(request.data);

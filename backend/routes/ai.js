@@ -193,7 +193,7 @@ APPLICANT PROFILE:
 - Experience: ${exp} years
 - Current Role: ${role}
 - Bio: ${bio}
-${resumeText ? `- Resume excerpt: ${resumeText.substring(0, 500)}` : ''}
+${resumeText ? `- Resume excerpt: ${resumeText.substring(0, 3000)}` : ''}
 
 JOB CONTEXT:
 - Position: ${jobTitle || 'Not specified'}

@@ -15,6 +15,10 @@ function App() {
   useEffect(() => {
     // Listen for extension sync messages
     const handler = (event) => {
+      // The extension's content script posts from this same window. Anything
+      // else (a parent page framing us, another origin) could otherwise sign
+      // the user into someone else's account.
+      if (event.source !== window || event.origin !== window.location.origin) return;
       if (event.data?.type === 'EXTENSION_SYNC') {
         if (event.data.token && !isLoggedIn()) {
           // Extension is logged in but website is not — sync it
@@ -30,7 +34,7 @@ function App() {
     window.addEventListener('message', handler);
 
     // Ask the extension content script for its current auth state
-    window.postMessage({ type: 'REQUEST_SYNC' }, '*');
+    window.postMessage({ type: 'REQUEST_SYNC' }, window.location.origin);
 
     return () => window.removeEventListener('message', handler);
   }, []);

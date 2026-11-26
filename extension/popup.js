@@ -1,185 +1,173 @@
 document.addEventListener('DOMContentLoaded', () => {
-  const scanFormsBtn = document.getElementById('scan-forms-btn');
-  const authSection = document.getElementById('auth-section');
-  const dashboardSection = document.getElementById('dashboard-section');
+  const $ = (id) => document.getElementById(id);
+  const authSection = $('auth-section');
+  const dashboardSection = $('dashboard-section');
 
-  // Point the "Open Web Dashboard" link at the configured frontend URL.
-  const dashboardLink = document.getElementById('dashboard-link');
-  if (dashboardLink) dashboardLink.href = WEB_BASE;
+  $('dashboard-link').href = WEB_BASE;
 
-  // ── Persistent "autofill bar on job sites" toggle ──
-  const barToggle = document.getElementById('bar-toggle');
-  if (barToggle) {
-    chrome.storage.local.get(['autofillBarDisabled'], ({ autofillBarDisabled }) => {
-      barToggle.checked = !autofillBarDisabled;   // checked = enabled
-    });
-    barToggle.addEventListener('change', () => {
-      // content.js listens for this change and shows/hides the bar live
-      chrome.storage.local.set({ autofillBarDisabled: !barToggle.checked });
-    });
+  function show(signedIn) {
+    authSection.hidden = signedIn;
+    dashboardSection.hidden = !signedIn;
   }
 
-  // ── Helper: load user name from backend ──
-  function loadUserName(token, userid) {
-    fetch(`${API_BASE}/api/profile`, {
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-      .then(res => res.json())
-      .then(data => {
-        if (data.personalInfo?.firstName) {
-          const fullName = `${data.personalInfo.firstName} ${data.personalInfo.lastName || ''}`.trim();
-          document.getElementById('user-name').innerText = fullName;
-          const initials = (data.personalInfo.firstName[0] + (data.personalInfo.lastName?.[0] || '')).toUpperCase();
-          document.getElementById('user-avatar').innerText = initials;
-        }
-      })
-      .catch(err => console.error('Failed to load popup profile', err));
+  function setMessage(node, text, tone) {
+    node.textContent = text;
+    node.className = `message${tone ? ` ${tone}` : ''}`;
+    node.hidden = !text;
   }
 
-  // ── Check if already logged in ──
-  chrome.storage.local.get(['token', 'userid'], (result) => {
-    if (result.token) {
-      authSection.style.display = 'none';
-      dashboardSection.style.display = 'block';
-      loadUserName(result.token, result.userid);
-    }
+  // ── Persistent "autofill bar on forms" switch ──
+  const barToggle = $('bar-toggle');
+  chrome.storage.local.get(['autofillBarDisabled'], ({ autofillBarDisabled }) => {
+    barToggle.checked = !autofillBarDisabled;
+  });
+  barToggle.addEventListener('change', () => {
+    // content.js listens for this change and shows/hides the bar live
+    chrome.storage.local.set({ autofillBarDisabled: !barToggle.checked });
   });
 
-  // ── Auth form elements ──
-  const authForm = document.getElementById('auth-form');
-  const authToggleBtn = document.getElementById('auth-toggle-btn');
-  const authTitle = document.getElementById('auth-title');
-  const authSubtitle = document.getElementById('auth-subtitle');
-  const authToggleText = document.getElementById('auth-toggle-text');
-  const authSubmit = document.getElementById('auth-submit');
-  const extLogoutBtn = document.getElementById('ext-logout-btn');
-  const authNameField = document.getElementById('auth-name');
+  // ── Who is signed in ──
+  function loadAccount(token) {
+    fetch(`${API_BASE}/api/profile`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => {
+        if (res.status === 401) {
+          // The stored session expired: back to sign-in, not a broken panel.
+          chrome.storage.local.remove(['token', 'userid']);
+          show(false);
+          return null;
+        }
+        return res.json();
+      })
+      .then((data) => {
+        const p = data?.personalInfo;
+        if (!p) return;
+        const name = [p.firstName, p.lastName].filter(Boolean).join(' ');
+        if (name) $('user-name').textContent = name;
+        $('user-email').textContent = p.email || '';
+        $('user-avatar').textContent = ((p.firstName?.[0] || '') + (p.lastName?.[0] || '')).toUpperCase();
+      })
+      .catch(() => { $('user-email').textContent = 'Could not reach CareerAI.'; });
+  }
 
+  chrome.storage.local.get(['token'], ({ token }) => {
+    show(Boolean(token));
+    if (token) loadAccount(token);
+  });
+
+  // ── Sign in / create account ──
+  const authForm = $('auth-form');
+  const authSubmit = $('auth-submit');
+  const authMessage = $('auth-message');
   let isSignup = false;
 
-  // ── Toggle Sign In / Sign Up ──
-  authToggleBtn.addEventListener('click', (e) => {
-    e.preventDefault();
-    isSignup = !isSignup;
+  function setMode(signup) {
+    isSignup = signup;
+    $('name-row').hidden = !signup;
+    $('auth-name').required = signup;
+    $('auth-title').textContent = signup ? 'Create your account' : 'Sign in';
+    authSubmit.textContent = signup ? 'Create account' : 'Sign in';
+    $('auth-toggle-text').textContent = signup ? 'Already have an account?' : 'No account yet?';
+    $('auth-toggle-btn').textContent = signup ? 'Sign in' : 'Create one';
+    $('auth-password').autocomplete = signup ? 'new-password' : 'current-password';
+  }
 
-    authNameField.style.display = isSignup ? 'block' : 'none';
-    authNameField.required = isSignup;
-
-    authTitle.innerText = isSignup ? 'Sign Up' : 'Sign In';
-    authSubtitle.innerText = isSignup ? 'Create an account to get started.' : 'Login to connect your identity hub.';
-    authSubtitle.style.color = '#9ca3af';
-    authSubmit.innerText = isSignup ? 'Create Account' : 'Sign In';
-    authToggleText.innerText = isSignup ? 'Already have an account?' : "Don't have an account?";
-    authToggleBtn.innerText = isSignup ? 'Sign In' : 'Sign Up';
+  $('auth-toggle-btn').addEventListener('click', () => {
+    setMode(!isSignup);
+    setMessage(authMessage, '');
   });
 
-  // ── Form Submit ──
   authForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const endpoint = isSignup ? '/api/auth/register' : '/api/auth/login';
-    const email = document.getElementById('auth-email').value;
-    const password = document.getElementById('auth-password').value;
-    const name = authNameField.value || undefined;
+    const email = $('auth-email').value.trim();
+    const password = $('auth-password').value;
+    const name = $('auth-name').value.trim() || undefined;
+    if (!email || !password || (isSignup && !name)) {
+      setMessage(authMessage, 'Fill in every field.', 'bad');
+      return;
+    }
 
-    authSubmit.innerText = 'Processing...';
-    authSubtitle.style.color = '#9ca3af';
+    authSubmit.disabled = true;
+    authSubmit.textContent = isSignup ? 'Creating…' : 'Signing in…';
+    setMessage(authMessage, '');
 
-    fetch(`${API_BASE}${endpoint}`, {
+    fetch(`${API_BASE}${isSignup ? '/api/auth/register' : '/api/auth/login'}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, name })
+      body: JSON.stringify({ email, password, name }),
     })
-      .then(res => res.json())
-      .then(data => {
-        if (data.error) {
-          authSubtitle.innerText = data.error;
-          authSubtitle.style.color = '#ef4444';
-          authSubmit.innerText = isSignup ? 'Create Account' : 'Sign In';
-          return;
-        }
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.error) throw new Error(data.error || 'Something went wrong.');
 
-        // Registration success → switch to sign-in
         if (isSignup) {
-          isSignup = false;
-          authNameField.style.display = 'none';
-          authNameField.required = false;
-          document.getElementById('auth-password').value = '';
-
-          authTitle.innerText = 'Sign In';
-          authSubtitle.innerText = 'Account created! Please sign in.';
-          authSubtitle.style.color = '#10b981';
-          authSubmit.innerText = 'Sign In';
-          authToggleText.innerText = "Don't have an account?";
-          authToggleBtn.innerText = 'Sign Up';
+          setMode(false);
+          $('auth-password').value = '';
+          setMessage(authMessage, 'Account created. Sign in to continue.', 'good');
           return;
         }
-
-        // Login success → store token and show dashboard
         chrome.storage.local.set({ token: data.token, userid: data.userid }, () => {
-          authSection.style.display = 'none';
-          dashboardSection.style.display = 'block';
-          loadUserName(data.token, data.userid);
+          show(true);
+          loadAccount(data.token);
         });
       })
-      .catch(() => {
-        authSubtitle.innerText = 'Backend server is unreachable.';
-        authSubtitle.style.color = '#ef4444';
-        authSubmit.innerText = isSignup ? 'Create Account' : 'Sign In';
+      .catch((err) => {
+        setMessage(
+          authMessage,
+          err.message === 'Failed to fetch' ? 'Could not reach CareerAI. Check your connection.' : err.message,
+          'bad'
+        );
+      })
+      .finally(() => {
+        authSubmit.disabled = false;
+        authSubmit.textContent = isSignup ? 'Create account' : 'Sign in';
       });
   });
 
-  // ── Logout ──
-  extLogoutBtn.addEventListener('click', () => {
+  // ── Sign out ──
+  $('ext-logout-btn').addEventListener('click', () => {
     chrome.storage.local.remove(['token', 'userid'], () => {
-      dashboardSection.style.display = 'none';
-      authSection.style.display = 'block';
-      document.getElementById('user-name').innerText = 'Loading...';
-      document.getElementById('user-avatar').innerText = '?';
+      $('user-name').textContent = 'Signed in';
+      $('user-email').textContent = '';
+      $('user-avatar').textContent = '';
+      setMode(false);
+      show(false);
     });
   });
 
-  // ── Autofill / Scan Forms ──
-  scanFormsBtn.addEventListener('click', () => {
-    scanFormsBtn.innerText = 'Scanning...';
-    chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-      if (!tabs[0]) return;
+  // ── Autofill this page ──
+  // Runs the same code as the in-page bar (content.js runAutofill), so the
+  // two can't drift apart.
+  const fillBtn = $('scan-forms-btn');
+  const fillResult = $('fill-result');
 
-      if (tabs[0].url.startsWith('chrome://') || tabs[0].url.startsWith('edge://')) {
-        scanFormsBtn.innerText = 'Cannot run on browser pages';
-        setTimeout(() => (scanFormsBtn.innerText = '✨ Autofill Page'), 3000);
+  fillBtn.addEventListener('click', () => {
+    fillBtn.disabled = true;
+    fillBtn.textContent = 'Filling…';
+    setMessage(fillResult, '');
+
+    const done = (text, tone) => {
+      fillBtn.disabled = false;
+      fillBtn.textContent = 'Autofill page';
+      setMessage(fillResult, text, tone);
+    };
+
+    chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
+      if (!tab || !/^https?:/.test(tab.url || '')) {
+        done('Autofill works on web pages, not browser pages.', 'bad');
         return;
       }
-
-      chrome.tabs.sendMessage(tabs[0].id, { action: 'SCAN_FORMS' }, (response) => {
-        if (chrome.runtime.lastError || !response) {
-          scanFormsBtn.innerText = 'Refresh the page first!';
-          setTimeout(() => (scanFormsBtn.innerText = '✨ Autofill Page'), 3000);
-          return;
+      chrome.tabs.sendMessage(tab.id, { action: 'RUN_AUTOFILL' }, (result) => {
+        if (chrome.runtime.lastError || !result) {
+          done('Reload this page once, then try again.', 'bad');
+        } else if (result.error === 'signed-out') {
+          done('Your session expired. Sign out and sign in again.', 'bad');
+        } else if (result.error) {
+          done('Could not reach CareerAI. Try again.', 'bad');
+        } else if (result.total === 0) {
+          done('No form fields on this page.');
+        } else {
+          done(`Filled ${result.filled} of ${result.total} fields.`, result.filled ? 'good' : '');
         }
-
-        const fields = response.fields.map((f) => f.name || f.id).filter((f) => f);
-
-        chrome.storage.local.get(['token'], (result) => {
-          fetch(`${API_BASE}/api/ai/match-fields`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${result.token}`,
-            },
-            body: JSON.stringify({ fields }),
-          })
-            .then((res) => res.json())
-            .then((data) => {
-              chrome.tabs.sendMessage(tabs[0].id, { action: 'AUTOFILL', data: data.matchedData }, () => {
-                scanFormsBtn.innerText = 'Autofill Complete!';
-                setTimeout(() => (scanFormsBtn.innerText = '✨ Autofill Page'), 2000);
-              });
-            })
-            .catch(() => {
-              scanFormsBtn.innerText = 'API Error';
-              setTimeout(() => (scanFormsBtn.innerText = '✨ Autofill Page'), 3000);
-            });
-        });
       });
     });
   });

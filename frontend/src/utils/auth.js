@@ -24,14 +24,14 @@ export function login(token, userid) {
   localStorage.setItem('userid', userid);
   localStorage.setItem('isAuthenticated', 'true');
   // Tell extension content script
-  window.postMessage({ type: 'LOGIN', token, userid }, '*');
+  window.postMessage({ type: 'LOGIN', token, userid }, window.location.origin);
 }
 
 export function logout() {
   localStorage.removeItem('token');
   localStorage.removeItem('userid');
   localStorage.removeItem('isAuthenticated');
-  window.postMessage({ type: 'LOGOUT' }, '*');
+  window.postMessage({ type: 'LOGOUT' }, window.location.origin);
 }
 
 /**
