@@ -284,6 +284,41 @@ async function saveGoogleToken(userId, refreshToken) {
   return true;
 }
 
+async function clearGoogleToken(userId) {
+  const db = getDB();
+  if (!db) {
+    if (global.mockGoogleTokens) delete global.mockGoogleTokens[userId];
+    return true;
+  }
+  await db`UPDATE users SET google_refresh_token = NULL WHERE user_id = ${userId}`;
+  return true;
+}
+
+// ── Account deletion ──
+// There are no foreign keys between these tables, so every table holding a
+// user's rows is listed here. One transaction: a half-deleted account is worse
+// than none deleted.
+async function deleteUserAndData(userId) {
+  const db = getDB();
+  if (!db) {
+    if (global.mockApps) delete global.mockApps[userId];
+    if (global.mockDB) delete global.mockDB[userId];
+    if (global.mockGoogleTokens) delete global.mockGoogleTokens[userId];
+    if (global.mockUsers) {
+      for (const [email, u] of Object.entries(global.mockUsers)) {
+        if (u.userId === userId) delete global.mockUsers[email];
+      }
+    }
+    return true;
+  }
+  await db.transaction([
+    db`DELETE FROM applications WHERE user_id = ${userId}`,
+    db`DELETE FROM profiles WHERE user_id = ${userId}`,
+    db`DELETE FROM users WHERE user_id = ${userId}`,
+  ]);
+  return true;
+}
+
 // ── Password reset ──
 // The token itself is never stored. We keep its SHA-256 hash and an expiry,
 // look the user up by hash, and clear both the moment it is used.
@@ -348,6 +383,6 @@ async function getGoogleToken(userId) {
 module.exports = {
   initSchema, createUser, findUserByEmail, getProfile, saveProfile,
   getApplications, createApplication, updateApplicationStatus, deleteApplication,
-  saveGoogleToken, getGoogleToken,
+  saveGoogleToken, getGoogleToken, clearGoogleToken, deleteUserAndData,
   setResetToken, findUserByResetTokenHash, updatePasswordAndClearReset,
 };

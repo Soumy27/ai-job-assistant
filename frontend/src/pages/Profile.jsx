@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { authFetch } from '../utils/auth';
 import Icon from '../components/Icon';
+import DeleteAccount from '../components/DeleteAccount';
 
 const EMPTY_FORM = {
   firstName: '', lastName: '', email: '', phone: '', location: '',
@@ -189,6 +190,18 @@ export default function Profile() {
             placeholder="—"
             onChange={handleChange}
           />
+        </div>
+      </section>
+
+      <section aria-labelledby="sec-account" className="grid gap-6 border-t border-border py-8 lg:grid-cols-[320px_1fr]">
+        <div>
+          <h2 id="sec-account" className="text-section">Account</h2>
+          <p className="mt-1 text-body text-muted">
+            Delete your account and everything stored with it.
+          </p>
+        </div>
+        <div>
+          <DeleteAccount />
         </div>
       </section>
     </div>

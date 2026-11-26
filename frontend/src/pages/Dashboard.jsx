@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { authFetch } from '../utils/auth';
 import Icon from '../components/Icon';
@@ -57,6 +57,13 @@ export default function Dashboard() {
   const [newCompany, setNewCompany] = useState('');
   const [newRole, setNewRole] = useState('');
   const [saving, setSaving] = useState(false);
+  const [addError, setAddError] = useState('');
+
+  const [stageFilter, setStageFilter] = useState(null);
+  const [showAll, setShowAll] = useState(false);
+  const [rowNote, setRowNote] = useState('');
+  const [undoApp, setUndoApp] = useState(null);
+  const pendingDelete = useRef(null); // { app, index, timer }
 
   const [gmailConfigured, setGmailConfigured] = useState(null); // null = unknown
   const [gmailConnected, setGmailConnected] = useState(false);
@@ -142,16 +149,100 @@ export default function Dashboard() {
         body: JSON.stringify({ company: newCompany.trim(), role: newRole.trim(), status: 'Applied' }),
       });
       const data = await res.json();
-      if (res.ok && data.application) {
-        setApps((prev) => [data.application, ...prev]);
-        setNewCompany('');
-        setNewRole('');
-        setShowAdd(false);
-      }
+      if (!res.ok || !data.application) throw new Error(data.error || 'Could not add it.');
+      setApps((prev) => [data.application, ...prev]);
+      setNewCompany('');
+      setNewRole('');
+      setAddError('');
+      setShowAdd(false);
+    } catch (err) {
+      setAddError(err.message === 'Failed to fetch' ? 'Could not reach the server.' : err.message);
     } finally {
       setSaving(false);
     }
   };
+
+  // Optimistic: the pill changes the moment you pick a stage, and snaps back
+  // with a note if the server refuses.
+  const handleStage = async (app, status) => {
+    const prev = app.status;
+    if (status === prev) return;
+    setRowNote('');
+    setApps((list) => list.map((a) => (a.id === app.id ? { ...a, status } : a)));
+    try {
+      const res = await authFetch(`/api/applications/${app.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      setApps((list) => list.map((a) => (a.id === app.id ? { ...a, status: prev } : a)));
+      setRowNote(`Could not move ${app.company} to ${status}. Try again.`);
+    }
+  };
+
+  // Delete is deferred five seconds behind an Undo, rather than guarded by a
+  // confirm dialog: a mis-click costs one click to reverse, and the common
+  // case costs nothing.
+  const restore = (p) =>
+    setApps((list) => {
+      const next = [...list];
+      next.splice(Math.min(p.index, next.length), 0, p.app);
+      return next;
+    });
+
+  const flushDelete = () => {
+    const p = pendingDelete.current;
+    if (!p) return;
+    clearTimeout(p.timer);
+    pendingDelete.current = null;
+    setUndoApp(null);
+    // keepalive: the request still completes if this flush runs because the
+    // user navigated away or closed the tab.
+    authFetch(`/api/applications/${p.app.id}`, { method: 'DELETE', keepalive: true })
+      .then((r) => {
+        if (!r.ok) throw new Error();
+      })
+      .catch(() => {
+        restore(p);
+        setRowNote(`Could not remove ${p.app.company}. It is back in the list.`);
+      });
+  };
+
+  const handleDelete = (app) => {
+    flushDelete(); // one pending removal at a time
+    setRowNote('');
+    const index = apps.findIndex((a) => a.id === app.id);
+    setApps((list) => list.filter((a) => a.id !== app.id));
+    pendingDelete.current = { app, index, timer: setTimeout(flushDelete, 5000) };
+    setUndoApp(app);
+  };
+
+  const handleUndo = () => {
+    const p = pendingDelete.current;
+    if (!p) return;
+    clearTimeout(p.timer);
+    pendingDelete.current = null;
+    setUndoApp(null);
+    restore(p);
+  };
+
+  // Leaving the page or closing the tab commits a pending removal.
+  useEffect(() => {
+    window.addEventListener('pagehide', flushDelete);
+    return () => {
+      window.removeEventListener('pagehide', flushDelete);
+      flushDelete();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!showAdd) return;
+    const onKey = (e) => e.key === 'Escape' && setShowAdd(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showAdd]);
 
   const handleConnectGmail = async () => {
     try {
@@ -161,6 +252,19 @@ export default function Dashboard() {
       else setGmailNote(data.error || 'Could not start the Gmail connection.');
     } catch {
       setGmailNote('Could not reach the server.');
+    }
+  };
+
+  const handleDisconnectGmail = async () => {
+    setGmailNote('');
+    try {
+      const res = await authFetch('/api/gmail/disconnect', { method: 'POST' });
+      if (!res.ok) throw new Error();
+      setGmailConnected(false);
+      setGmailMsgs([]);
+      setGmailNote('Gmail disconnected, and access revoked at Google.');
+    } catch {
+      setGmailNote('Could not disconnect Gmail. Try again.');
     }
   };
 
@@ -197,7 +301,9 @@ export default function Dashboard() {
     }
   };
 
-  const recent = apps.slice(0, 6);
+  const PAGE = 8;
+  const filtered = stageFilter ? apps.filter((a) => a.status === stageFilter) : apps;
+  const recent = showAll ? filtered : filtered.slice(0, PAGE);
 
   return (
     <div className="mx-auto max-w-[1100px]">
@@ -242,22 +348,31 @@ export default function Dashboard() {
         {/* One column on a phone, five across from sm: five stages never
             divide into two or three columns without leaving an orphan cell. */}
         <div className="grid grid-cols-1 divide-y divide-rule sm:grid-cols-5 sm:divide-x sm:divide-y-0">
-          {counts.map(({ stage, n }) => (
-            <div
-              key={stage}
-              className="flex items-baseline justify-between px-5 py-3 sm:block sm:py-4"
-            >
-              <div className="text-small text-muted">{stage}</div>
-              <div
+          {counts.map(({ stage, n }) => {
+            const active = stageFilter === stage;
+            return (
+              <button
+                type="button"
+                key={stage}
+                aria-pressed={active}
+                onClick={() => setStageFilter(active ? null : stage)}
                 className={[
-                  'fig text-kpi sm:mt-1',
-                  n === 0 ? 'text-muted' : stage === liveStage ? 'text-chart-3' : 'text-text',
+                  'flex cursor-pointer items-baseline justify-between px-5 py-3 text-left transition-colors sm:block sm:py-4',
+                  active ? 'bg-raised' : 'hover:bg-[#fafafa]',
                 ].join(' ')}
               >
-                {n}
-              </div>
-            </div>
-          ))}
+                <div className="text-small text-muted">{stage}</div>
+                <div
+                  className={[
+                    'fig text-kpi sm:mt-1',
+                    n === 0 ? 'text-muted' : stage === liveStage ? 'text-chart-3' : 'text-text',
+                  ].join(' ')}
+                >
+                  {n}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -266,20 +381,37 @@ export default function Dashboard() {
       <div className="grid items-start gap-3 lg:grid-cols-[1.6fr_1fr]">
         {/* Applications */}
         <section aria-labelledby="apps-h" className="panel">
-          <div className="flex items-baseline justify-between border-b border-rule px-5 py-3">
-            <h2 id="apps-h" className="text-section">Applications</h2>
-            {apps.length > recent.length && (
-              <span className="text-small text-muted">
-                showing <span className="fig">{recent.length}</span> of <span className="fig">{apps.length}</span>
-              </span>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b border-rule px-5 py-3">
+            <h2 id="apps-h" className="text-section">
+              Applications
+              {stageFilter && <span className="text-muted"> · {stageFilter}</span>}
+            </h2>
+            {stageFilter ? (
+              <button
+                type="button"
+                className="cursor-pointer text-small text-muted underline underline-offset-2 hover:text-text"
+                onClick={() => setStageFilter(null)}
+              >
+                Show every stage
+              </button>
+            ) : (
+              filtered.length > recent.length && (
+                <span className="text-small text-muted">
+                  showing <span className="fig">{recent.length}</span> of <span className="fig">{filtered.length}</span>
+                </span>
+              )
             )}
           </div>
+
+          {rowNote && (
+            <p role="alert" className="border-b border-rule px-5 py-2 text-small text-negative">{rowNote}</p>
+          )}
 
           {loadingApps ? (
             <p className="px-5 py-8 text-body text-muted">Loading…</p>
           ) : appsError ? (
             <p className="px-5 py-8 text-body text-negative">{appsError}</p>
-          ) : recent.length === 0 ? (
+          ) : apps.length === 0 ? (
             <div className="px-5 py-8">
               <p className="text-body text-muted">
                 No applications yet. Each one you add moves through Saved, Applied, Interviewing and
@@ -289,31 +421,70 @@ export default function Dashboard() {
                 Add the first one
               </button>
             </div>
+          ) : recent.length === 0 ? (
+            <p className="px-5 py-8 text-body text-muted">Nothing at {stageFilter} right now.</p>
           ) : (
-            <table className="w-full">
-              <thead>
-                <tr className="text-left text-small text-muted">
-                  <th scope="col" className="px-5 pb-2 pt-3 font-normal">Company</th>
-                  <th scope="col" className="px-5 pb-2 pt-3 font-normal">Role</th>
-                  <th scope="col" className="px-5 pb-2 pt-3 font-normal">Stage</th>
-                  <th scope="col" className="hidden px-5 pb-2 pt-3 text-right font-normal sm:table-cell">Added</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recent.map((a) => (
-                  <tr key={a.id} className="border-t border-rule">
-                    <td className="px-5 py-3 text-body">{a.company}</td>
-                    <td className="px-5 py-3 text-body text-muted">{a.role}</td>
-                    <td className="px-5 py-3">
-                      <span className={`pill ${STAGE_PILL[a.status] || STAGE_PILL.Saved}`}>{a.status}</span>
-                    </td>
-                    {/* The API maps the column to camelCase (db.js mapAppRow);
-                        reading created_at here left this empty for every row. */}
-                    <td className="fig hidden px-5 py-3 text-right text-small text-muted sm:table-cell">{timeAgo(a.createdAt)}</td>
+            <>
+              <table className="w-full table-fixed">
+                <thead>
+                  <tr className="text-left text-small text-muted">
+                    <th scope="col" className="px-5 pb-2 pt-3 font-normal">Company and role</th>
+                    <th scope="col" className="w-[132px] px-2 pb-2 pt-3 font-normal">Stage</th>
+                    <th scope="col" className="hidden w-[84px] px-2 pb-2 pt-3 text-right font-normal md:table-cell">Added</th>
+                    <th scope="col" className="w-[48px] pb-2 pt-3"><span className="sr-only">Remove</span></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {recent.map((a) => (
+                    <tr key={a.id} className="border-t border-rule">
+                      {/* Role sits under the company: one flexible column survives a
+                          long name at any width, two narrow ones broke it mid-word. */}
+                      <td className="px-5 py-3">
+                        <div className="line-clamp-2 break-words text-body" title={a.company}>{a.company}</div>
+                        <div className="line-clamp-2 break-words text-small text-muted" title={a.role}>{a.role}</div>
+                      </td>
+                      <td className="px-2 py-3">
+                        <label className="sr-only" htmlFor={`stage-${a.id}`}>Stage for {a.company}</label>
+                        <select
+                          id={`stage-${a.id}`}
+                          className={`pill-select ${STAGE_PILL[a.status] || STAGE_PILL.Saved}`}
+                          value={a.status}
+                          onChange={(e) => handleStage(a, e.target.value)}
+                        >
+                          {STAGES.map((s) => (
+                            <option key={s} value={s}>{s}</option>
+                          ))}
+                        </select>
+                      </td>
+                      {/* The API maps the column to camelCase (db.js mapAppRow). */}
+                      <td className="fig hidden px-2 py-3 text-right text-small text-muted md:table-cell">{timeAgo(a.createdAt)}</td>
+                      <td className="py-3 pr-3 text-right">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label={`Remove ${a.company}`}
+                          title="Remove"
+                          onClick={() => handleDelete(a)}
+                        >
+                          <Icon name="trash" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {filtered.length > PAGE && (
+                <div className="border-t border-rule px-5 py-3">
+                  <button
+                    type="button"
+                    className="cursor-pointer text-small text-muted underline underline-offset-2 hover:text-text"
+                    onClick={() => setShowAll((v) => !v)}
+                  >
+                    {showAll ? 'Show fewer' : `Show all ${filtered.length}`}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -344,10 +515,20 @@ export default function Dashboard() {
                 Track applications by hand in the meantime.
               </p>
             ) : gmailConnected ? (
-              <p className="text-body text-muted">
-                Connected. Scanning reads the last 30 days of mail, read-only, and sorts job
-                replies by what they are.
-              </p>
+              <>
+                <p className="text-body text-muted">
+                  Connected. Scanning reads the last 30 days of mail, read-only, and sorts job
+                  replies by what they are.
+                </p>
+                <button
+                  type="button"
+                  className="mt-3 cursor-pointer text-small text-muted underline underline-offset-2 hover:text-text disabled:cursor-not-allowed"
+                  onClick={handleDisconnectGmail}
+                  disabled={gmailScanning}
+                >
+                  Disconnect Gmail
+                </button>
+              </>
             ) : (
               <>
                 <p className="text-body text-muted">
@@ -389,7 +570,13 @@ export default function Dashboard() {
           aria-labelledby="add-h"
           onClick={(e) => e.target === e.currentTarget && setShowAdd(false)}
         >
-          <div className="w-full max-w-sm rounded-card bg-surface p-5 shadow-lg">
+          <form
+            className="w-full max-w-sm rounded-card bg-surface p-5 shadow-lg"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAdd();
+            }}
+          >
             <h2 id="add-h" className="text-section">Add application</h2>
             <label className="mt-4 block text-body font-medium" htmlFor="company">Company</label>
             <input
@@ -406,20 +593,28 @@ export default function Dashboard() {
               value={newRole}
               onChange={(e) => setNewRole(e.target.value)}
             />
+            {addError && <p role="alert" className="mt-4 text-body text-negative">{addError}</p>}
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" className="btn btn-quiet" onClick={() => setShowAdd(false)}>
                 Cancel
               </button>
               <button
-                type="button"
+                type="submit"
                 className="btn btn-primary"
-                onClick={handleAdd}
                 disabled={saving || !newCompany.trim() || !newRole.trim()}
               >
                 {saving ? 'Saving…' : 'Add'}
               </button>
             </div>
-          </div>
+          </form>
+        </div>
+      )}
+      {undoApp && (
+        <div role="status" className="undo-bar">
+          <span className="min-w-0 truncate">Removed {undoApp.company}</span>
+          <button type="button" className="shrink-0 cursor-pointer font-medium underline underline-offset-2" onClick={handleUndo}>
+            Undo
+          </button>
         </div>
       )}
     </div>

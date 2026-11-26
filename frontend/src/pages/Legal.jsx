@@ -130,9 +130,9 @@ export function Privacy() {
 
       <Section heading="Disconnecting and deleting">
         <ul className="flex list-disc flex-col gap-2 pl-5">
-          <li>Revoke Gmail access at any time at <a className="text-text underline underline-offset-2" href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer">myaccount.google.com/permissions</a>. The stored refresh token stops working immediately.</li>
+          <li>Disconnect Gmail from the Overview page. This revokes the app's access at Google and deletes the stored token. You can also revoke it at <a className="text-text underline underline-offset-2" href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer">myaccount.google.com/permissions</a>.</li>
           <li>Edit or clear any profile field from the Profile page.</li>
-          <li>To delete your account and everything attached to it, email {CONTACT} and it will be removed.</li>
+          <li>Delete your account from the Profile page. Your profile, resume text, applications and Gmail token are removed immediately, and Gmail access is revoked. You can also email {CONTACT}.</li>
         </ul>
       </Section>
 
@@ -207,7 +207,7 @@ export function Terms() {
 
       <Section heading="Ending it">
         <p>
-          Stop using it whenever you like, and email {CONTACT} to have your account deleted. Accounts
+          Stop using it whenever you like. Delete your account from the Profile page, or email {CONTACT}. Accounts
           that break these terms may be removed.
         </p>
       </Section>

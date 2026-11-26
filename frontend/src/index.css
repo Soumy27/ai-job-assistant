@@ -209,3 +209,80 @@ textarea.field {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Press feedback: the control confirms it heard you. */
+.btn {
+  transition-property: background-color, border-color, color, transform;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Icon-only row action: 32px hit area, grey until hovered. */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-control);
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+.icon-btn:hover {
+  background: var(--color-raised);
+  color: var(--color-negative);
+}
+.icon-btn:active {
+  transform: scale(0.94);
+}
+
+/* A native select dressed as the stage pill: it keeps the platform picker
+   (wheel on iOS, list on Android) and full keyboard support for free. */
+.pill-select {
+  appearance: none;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 22px 0 9px;
+  border: 0;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='%23000' stroke-opacity='.55' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 3.5 3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+}
+
+/* Undo bar for a deferred delete. Rises 8px on arrival; leaves instantly. */
+.undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: var(--radius-card);
+  background: var(--color-accent);
+  color: #ffffff;
+  font-size: 14px;
+  transform: translateX(-50%);
+  transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1), transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  @starting-style {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+/* Destructive: the one place the negative hue fills a control. */
+.btn-danger {
+  background: var(--color-negative);
+  color: #ffffff;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #a51d22;
+}

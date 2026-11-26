@@ -6,7 +6,11 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [message, setMessage] = useState({ text: '', type: '' });
+  const [message, setMessage] = useState(() =>
+    new URLSearchParams(window.location.search).get('deleted')
+      ? { text: 'Your account and its data have been deleted.', type: 'success' }
+      : { text: '', type: '' }
+  );
   const [isLoading, setIsLoading] = useState(false);
 
   const handleSubmit = async (e) => {

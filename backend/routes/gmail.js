@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const authMiddleware = require('../middleware/auth');
-const { saveGoogleToken, getGoogleToken } = require('../db');
+const { saveGoogleToken, getGoogleToken, clearGoogleToken } = require('../db');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
@@ -38,6 +38,34 @@ router.get('/status', authMiddleware, async (req, res) => {
     }
   }
   res.json({ configured, connected });
+});
+
+// Tell Google to invalidate a refresh token. Best effort: a token that is
+// already dead (revoked from myaccount.google.com, or expired) answers 400,
+// and that is the outcome we wanted anyway.
+async function revokeAtGoogle(refreshToken) {
+  try {
+    await fetch('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refreshToken }),
+    });
+  } catch (err) {
+    console.error('Gmail token revoke failed:', err.message);
+  }
+}
+
+// ── Disconnect: revoke at Google, then forget the token here ──
+router.post('/disconnect', authMiddleware, async (req, res) => {
+  try {
+    const token = await getGoogleToken(req.user.id);
+    if (token) await revokeAtGoogle(token);
+    await clearGoogleToken(req.user.id);
+    res.json({ connected: false });
+  } catch (err) {
+    console.error('Gmail disconnect failed:', err.message);
+    res.status(500).json({ error: 'Could not disconnect Gmail. Try again.' });
+  }
 });
 
 // ── 1. Start the flow: return the Google consent URL ──
@@ -176,3 +204,4 @@ function classify(subject, snippet) {
 }
 
 module.exports = router;
+module.exports.revokeAtGoogle = revokeAtGoogle;

@@ -8,8 +8,10 @@ const crypto = require('crypto');
 const {
   createUser, findUserByEmail,
   setResetToken, findUserByResetTokenHash, updatePasswordAndClearReset,
+  deleteUserAndData, getGoogleToken,
 } = require('../db');
 const { send, mailConfigured, passwordResetEmail } = require('../mailer');
+const authMiddleware = require('../middleware/auth');
 
 // Request shapes — validated before the handlers run.
 const registerSchema = z.object({
@@ -138,6 +140,29 @@ router.post('/reset-password', validate(resetSchema), async (req, res) => {
   } catch (err) {
     console.error('reset-password error:', err.message);
     return res.status(500).json({ error: 'Could not reset the password. Try again.' });
+  }
+});
+
+// ── Delete account ──
+// Asks for the password again: a stolen or forgotten-open session must not be
+// enough to destroy someone's data. Gmail access is revoked at Google too, so
+// nothing keeps working after the account is gone.
+const deleteSchema = z.object({ password: z.string().min(1, 'Enter your password to confirm') });
+
+router.delete('/account', authMiddleware, validate(deleteSchema), async (req, res) => {
+  try {
+    const user = await findUserByEmail(req.user.email);
+    if (!user || user.userId !== req.user.id) return res.status(404).json({ error: 'Account not found' });
+    if (!(await bcrypt.compare(req.body.password, user.password))) {
+      return res.status(403).json({ error: 'That password is not right.' });
+    }
+    const googleToken = await getGoogleToken(user.userId);
+    if (googleToken) await require('./gmail').revokeAtGoogle(googleToken);
+    await deleteUserAndData(user.userId);
+    res.json({ deleted: true });
+  } catch (err) {
+    console.error('Account deletion failed:', err.message);
+    res.status(500).json({ error: 'Could not delete the account. Nothing was removed.' });
   }
 });
 

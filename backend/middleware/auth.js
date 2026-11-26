@@ -14,7 +14,7 @@ const authMiddleware = (req, res, next) => {
     try {
       const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
       console.log('[AUTH] Decoded JWT:', JSON.stringify(decoded));
-      req.user = { id: decoded.id, name: decoded.name };
+      req.user = { id: decoded.id, name: decoded.name, email: decoded.email };
       return next();
     } catch (err) {
       console.log('[AUTH] JWT verify failed:', err.message);
