@@ -15,7 +15,7 @@ function getGemini() {
       _gemini = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
     }
   } catch (e) {
-    console.log('⚠️  Gemini SDK not available:', e.message);
+    console.log('Gemini SDK not available:', e.message);
   }
   return _gemini;
 }

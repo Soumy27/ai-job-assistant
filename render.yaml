@@ -9,7 +9,7 @@ services:
     plan: free
     buildCommand: npm install
     startCommand: node server.js
-    healthCheckPath: /
+    healthCheckPath: /api/health
     envVars:
       - key: JWT_SECRET
         generateValue: true        # Render generates a strong random secret
@@ -22,7 +22,11 @@ services:
       - key: GOOGLE_CLIENT_SECRET
         sync: false
       - key: GOOGLE_REDIRECT_URI
-        sync: false                # https://careerai-backend.onrender.com/api/gmail/callback
+        sync: false                # https://<your-service>.onrender.com/api/gmail/callback
+      - key: RESEND_API_KEY
+        sync: false                # optional: without it, reset links go to the log
+      - key: MAIL_FROM
+        sync: false                # e.g. CareerAI <noreply@yourdomain.com>
       - key: FRONTEND_URL
-        sync: false                # your Vercel URL, e.g. https://careerai.vercel.app
+        sync: false                # your Vercel URL, e.g. https://ai-job-assistant-omega.vercel.app
     # Render injects PORT automatically; server.js already uses process.env.PORT.

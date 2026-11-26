@@ -1,125 +1,107 @@
-# 🤖 AI Job Application Assistant
+# CareerAI
 
-A full-stack system that automates repetitive job-application work: a **Chrome extension** autofills application forms on any site, an **AI assistant** drafts answers to subjective questions, and a **Gmail integration** scans your inbox for interview invites and rejections — all backed by a **React dashboard** where you manage your profile and track applications.
+A job application tracker with a browser extension that fills application forms for you.
 
-> Built to learn (and demonstrate) end-to-end full-stack engineering: browser extensions, OAuth 2.0, LLM integration, JWT auth, and a SQL-backed API.
+- **Track** every application from saved to offer, and move it between stages as replies come in.
+- **Autofill** application forms on any careers site from your saved profile.
+- **Draft** answers to the written questions ("Why do you want to work here?") from your profile.
+- **Import** your profile from a PDF resume.
+- **Scan** your Gmail, read-only, for interview invites, rejections and offers.
 
----
+Live: [ai-job-assistant-omega.vercel.app](https://ai-job-assistant-omega.vercel.app)
 
-## 📸 Screenshots
+![Overview: the application pipeline and tracked applications](docs/dashboard.png)
 
-| Dashboard | Gmail Job Tracker |
-|-----------|-------------------|
-| ![Dashboard](screenshots/dashboard.png) | ![Gmail scan](screenshots/gmail.png) |
+| Profile | Sign in |
+| --- | --- |
+| ![Profile editor](docs/profile.png) | ![Sign-in page](docs/login.png) |
 
-| Login | Profile |
-|-------|---------|
-| ![Login](screenshots/login.png) | ![Profile](screenshots/profile.png) |
-
-> Add the images to [`screenshots/`](screenshots/) (see that folder's README for the expected filenames).
-
----
-
-## ✨ Features
-
-- **Smart form autofill** — the extension detects application forms on any site and fills them from your saved profile, using a hybrid matcher: instant keyword rules first, then a Gemini LLM pass for fields the rules can't understand ("What should we call you?" → first name).
-- **AI answer generation** — an inline "✨ AI Suggest" button near long-answer textareas drafts a professional, profile-aware response with Gemini.
-- **Resume parsing** — upload a PDF; a hybrid regex + Gemini pass extracts your details into a structured profile you can review and edit.
-- **Application tracking** — add and track applications (Saved → Applied → Interviewing → Offer/Rejected) with live stats, persisted in PostgreSQL.
-- **Gmail job tracker** — connect Gmail (read-only OAuth) and scan recent mail, auto-classified into Interview Invite / Rejection / Offer / Application Received.
-- **Cross-surface auth sync** — log in once; the extension and the web dashboard stay in sync via a content-script bridge.
-- **Graceful degradation** — every AI feature falls back to a non-AI path (templates / regex / keyword rules), so the app works even with no API key.
-
----
-
-## 🏗️ Architecture
+## How it fits together
 
 ```
-┌──────────────────┐     ┌────────────────────┐     ┌──────────────────┐
-│  Chrome Extension │     │   Express Backend   │     │  React Dashboard │
-│  (Manifest V3)    │◀───▶│   (Node.js, :5005)  │◀───▶│  (Vite, :5173)   │
-│                   │HTTP │                     │HTTP │                  │
-│ • content script  │     │ • JWT auth          │     │ • profile editor │
-│   form autofill   │     │ • bcrypt passwords  │     │ • app tracker    │
-│ • service worker  │     │ • field matching    │     │ • resume upload  │
-│ • popup login     │     │ • Gmail OAuth flow   │     │ • Gmail scan UI  │
-└──────────────────┘     └─────────┬──────────┘     └──────────────────┘
-                                    │
-                       ┌────────────┴────────────┐
-                       │  Neon PostgreSQL          │
-                       │  Google Gemini (LLM)      │
-                       │  Gmail API (read-only)    │
-                       └──────────────────────────┘
+ Browser extension            React web app
+ (Manifest V3)                (Vite, Tailwind)
+   autofill, answer drafts      tracker, profile, resume, Gmail
+            \                    /
+             \                  /
+              Express API (Node)
+              JWT auth, zod validation, rate limits
+                     |
+     Neon Postgres · Google Gemini · Gmail API (read-only)
 ```
 
-| Layer | Tech |
-|-------|------|
-| Extension | Manifest V3, vanilla JS, content script + service worker |
-| Frontend | React 19, React Router, Vite, Tailwind CSS |
-| Backend | Node.js, Express, JWT, bcryptjs |
-| Database | Neon (serverless PostgreSQL) |
-| AI | Google Gemini (`gemini-2.0-flash`) |
-| Integrations | Gmail API via OAuth 2.0 (`google-auth-library` + REST) |
+| Part | Stack |
+| --- | --- |
+| Web app | React 19, React Router 7, Vite, Tailwind CSS 4 |
+| API | Node.js, Express 5, JWT, bcrypt, zod, express-rate-limit |
+| Database | Neon (serverless Postgres); an in-memory store when no database is set |
+| AI | Google Gemini, with rule-based fallbacks when no key is set |
+| Mail | Gmail API over OAuth 2.0 (`gmail.readonly`); Resend for password-reset email |
+| Extension | Manifest V3, plain JavaScript, shadow-DOM UI |
+| Hosting | Vercel (web app), Render (API) |
 
----
+## Design decisions
 
-## 🔧 Engineering decisions worth highlighting
+- **Rules first, model second.** Autofill matches obvious fields (name, email, phone) with keyword rules, instantly and for free, and only asks the model about the fields the rules can't place. Resume parsing works the same way: a regex pass, then the model refines it.
+- **Works without any keys.** With no Gemini key, autofill uses its rules and resume parsing uses regex. With no database, the API runs on an in-memory store, which is useful for local development and tests.
+- **Gmail is read-only and minimal.** One scope, `gmail.readonly`. A scan reads subject, sender, date and snippet; message bodies are never opened and emails are never stored. Disconnecting revokes the token at Google.
+- **Password reset tokens are never stored.** Only a SHA-256 hash is kept, links expire in 60 minutes and work once, and the response is identical for known and unknown addresses.
+- **The extension can't be restyled or spoofed by the page.** Its UI lives in a shadow root, and the bridge that syncs sign-in between the web app and the extension only accepts messages from the web app's exact origin.
 
-- **Hybrid AI, not AI-everywhere.** Cheap keyword rules handle the obvious 80% of fields instantly and for free; the LLM is only called for the leftovers. The same pattern is used for resume parsing (regex baseline → LLM refine). This controls cost and latency without sacrificing quality.
-- **Stateless JWT auth.** Passwords are hashed with bcrypt; sessions are carried entirely in signed tokens, so the API stays stateless. The server refuses to start without a `JWT_SECRET` (no insecure fallback).
-- **Read-only, minimal-scope Gmail.** OAuth requests only `gmail.readonly`; the user id is carried through the OAuth `state` parameter (also a CSRF guard) so the browser-initiated callback can be attributed to the right user.
-- **Lightweight Google integration.** Uses `google-auth-library` + the Gmail REST API via `fetch` instead of the giant `googleapis` meta-package (which can hang on load).
-- **Defense against SQL injection** via parameterized queries throughout.
-- **Cross-surface state sync** between the extension and the website through a content-script message bridge, with retries to avoid a load-order race condition.
+## Run it locally
 
----
+Requires Node.js 18 or later.
 
-## 🚀 Getting started
+```bash
+git clone https://github.com/Soumy27/ai-job-assistant.git
+cd ai-job-assistant
+```
 
-### Prerequisites
-- Node.js 18+
-- A free [Neon](https://neon.tech) PostgreSQL database
-- (Optional) A free [Gemini API key](https://aistudio.google.com/apikey)
-- (Optional) Google OAuth credentials for the Gmail feature
+**API** on port 5005:
 
-### 1. Backend
 ```bash
 cd backend
 npm install
-cp .env.example .env   # then fill in your values
-node server.js
+cp .env.example .env
+npm start
 ```
 
-### 2. Frontend
+Only `JWT_SECRET` is required. Leave `DATABASE_URL` empty to use the in-memory store. Every other variable switches on one feature; `.env.example` lists them.
+
+**Web app** on port 5173, in a second terminal:
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-### 3. Extension
-1. Open `chrome://extensions/`
-2. Enable **Developer mode**
-3. Click **Load unpacked** → select the `extension/` folder
+**Extension:** open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and select the `extension/` folder. It points at the live servers by default; [extension/README.md](extension/README.md) shows how to point it at localhost.
 
----
+## Tests
 
-## 📁 Project structure
-```
-backend/     Express API — auth, profile, resume, AI, applications, gmail
-frontend/    React dashboard (Vite + Tailwind)
-extension/   Manifest V3 Chrome extension (autofill + AI assist)
+```bash
+cd backend
+npm test
 ```
 
----
+34 tests on Node's built-in runner, against the in-memory store with no network: auth, password reset (expiry, replay, enumeration), application changes, Gmail disconnect, account deletion, and resume parsing against generated PDFs.
 
-## 🗺️ Roadmap
-- [ ] Input validation (zod) and rate limiting on AI/Gmail routes
-- [ ] Deadline notifications tied to real application deadlines
-- [ ] Automated tests for auth and application flows
-- [ ] Production deployment (backend → Render, frontend → Vercel)
-- [ ] Google app verification for public Gmail access
+## Deploying
 
----
+[DEPLOYMENT.md](DEPLOYMENT.md) covers Render, Vercel and the Google OAuth setup. [render.yaml](render.yaml) is a Render Blueprint for the API.
 
-*Built as a full-stack learning project covering browser extensions, OAuth 2.0, LLM integration, and SQL-backed APIs.*
+## Status and limits
+
+Working end to end: accounts, password reset, profile, resume import, the tracker, Gmail scan, autofill, answer drafts, account deletion.
+
+Not done yet:
+
+- **The extension is not on the Chrome Web Store**, so installing it means Developer mode. Publishing needs a one-time $5 developer account.
+- **Gmail for the public needs Google verification.** `gmail.readonly` is a restricted scope; until Google verifies the app, people see an "unverified app" warning and there is a 100-user cap.
+- **Reset email needs a verified domain.** Without `RESEND_API_KEY` the link only goes to the server log, and Resend's test sender delivers only to your own address.
+- **The free Render tier sleeps** after 15 minutes idle, so the first request after a pause takes about 30 seconds.
+
+## License
+
+No license has been chosen yet, so all rights are reserved by default.

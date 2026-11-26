@@ -6,7 +6,7 @@ function getDB() {
     // startup fast — the module isn't loaded during the require chain).
     const { neon } = require('@neondatabase/serverless');
     sql = neon(process.env.DATABASE_URL);
-    console.log('✅ Neon PostgreSQL connected');
+    console.log('Neon PostgreSQL connected');
   }
   return sql;
 }
@@ -15,7 +15,7 @@ function getDB() {
 async function initSchema() {
   const db = getDB();
   if (!db) {
-    console.log('⚠️  No DATABASE_URL — using in-memory mockDB');
+    console.log('No DATABASE_URL: using the in-memory store (data is lost on restart)');
     return false;
   }
 
@@ -82,10 +82,10 @@ async function initSchema() {
     await db`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_token_hash TEXT`;
     await db`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_token_expires TIMESTAMPTZ`;
 
-    console.log('✅ Neon tables ready');
+    console.log('Neon tables ready');
     return true;
   } catch (err) {
-    console.error('❌ Schema init failed:', err.message);
+    console.error('Schema init failed:', err.message);
     return false;
   }
 }

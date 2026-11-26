@@ -10,11 +10,11 @@ nothing to run locally.
 
 Chrome, Edge, Brave or any Chromium browser:
 
-1. Download `careerai-extension.zip` and unzip it, **or** clone this repo and
-   use the `extension/` folder directly.
+1. On the repository page choose **Code → Download ZIP** and unzip it (or
+   clone the repo). You need the `extension/` folder.
 2. Open `chrome://extensions` (Brave: `brave://extensions`).
 3. Turn on **Developer mode**, top right.
-4. Click **Load unpacked** and choose the unzipped folder — the one holding
+4. Click **Load unpacked** and choose the `extension/` folder, the one holding
    `manifest.json`.
 5. Pin the CareerAI icon to your toolbar.
 
@@ -31,18 +31,22 @@ Chrome, Edge, Brave or any Chromium browser:
    the extension stay signed in together.
 3. Open any job application form. The extension detects the fields and offers to
    fill them from your profile.
-4. Next to a long-answer box, use **AI Suggest** to draft a response from your
+4. Under a long-answer box, use **Draft answer** to write a response from your
    profile. Read it before you submit it.
+5. If you type into a field it could not fill, it offers to remember that value
+   for next time. Remembered values stay in this browser.
 
 ## What it can see
 
-- `host_permissions: *://*/*` — the autofill has to run on whatever careers site
+- `host_permissions: *://*/*`: the autofill has to run on whatever careers site
   you are on, and those live on every domain. The content script only reads form
   fields on the page you have open.
-- Your profile is fetched from the CareerAI backend with your own token. The
-  extension stores that token in `chrome.storage.local`.
-- No page content is sent anywhere except the question text you explicitly ask
-  it to answer.
+- When you autofill, the names, labels and placeholders of the form's fields are
+  sent to the CareerAI backend so it can match them to your profile.
+- When you draft an answer, the question, the page's main heading and the site
+  name are sent, so the answer is about the right job.
+- Nothing is sent until you click Autofill or Draft answer. Your sign-in token
+  is kept in `chrome.storage.local`.
 
 ## Developing against local servers
 

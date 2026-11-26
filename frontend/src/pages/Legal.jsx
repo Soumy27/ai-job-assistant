@@ -112,7 +112,7 @@ export function Privacy() {
 
       <Section heading="Where data is sent">
         <ul className="flex list-disc flex-col gap-2 pl-5">
-          <li><strong className="font-medium text-text">Google Gemini</strong> — when you upload a resume, its text is sent to Google's Gemini API to extract structured fields and write a summary. When you use AI Suggest on an application form, the question and relevant profile details are sent. Nothing else is sent, and Gmail content never is.</li>
+          <li><strong className="font-medium text-text">Google Gemini</strong> — when you upload a resume, its text is sent to Google's Gemini API to extract structured fields and write a summary. When you use Draft answer on an application form, the question, the job's page heading and site name, and relevant profile details are sent. Nothing else is sent, and Gmail content never is.</li>
           <li><strong className="font-medium text-text">Neon</strong> — database hosting.</li>
           <li><strong className="font-medium text-text">Render</strong> and <strong className="font-medium text-text">Vercel</strong> — application hosting.</li>
         </ul>
@@ -122,9 +122,10 @@ export function Privacy() {
       <Section heading="The browser extension">
         <p>
           The optional extension reads form fields on pages you visit so it can fill them from your
-          profile. It does not read or transmit page content beyond the fields it fills and any
-          question you explicitly ask it to answer. It holds your sign-in token in the browser's own
-          extension storage.
+          profile. Nothing is sent until you click Autofill or Draft answer. Autofill sends the
+          names and labels of the form's fields; Draft answer sends the question, the page's main
+          heading and the site name. Values you ask it to remember stay in your browser. It holds
+          your sign-in token in the browser's own extension storage.
         </p>
       </Section>
 

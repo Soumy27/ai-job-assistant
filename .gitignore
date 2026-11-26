@@ -5,8 +5,6 @@
 **/.env
 
 # ── Dependencies ──
-# No trailing slash: these must also match the node_modules *symlinks* that
-# point at node_modules.nosync (see DEVELOPMENT.md — iCloud sync workaround).
 node_modules
 **/node_modules
 
@@ -25,12 +23,9 @@ npm-debug.log*
 .idea/
 *.swp
 
-# iCloud: .nosync keeps deps out of Desktop sync (see DEVELOPMENT.md)
-node_modules.nosync/
-**/node_modules.nosync/
-
-# ── Personal docs kept in the working folder, not for the public repo ──
+# ── Personal notes kept in the working folder, not for the public repo ──
 /*.pdf
+/DEVELOPMENT.md
 
 # Working files from the design skill (direction sheet, inspector output)
 .taste-skill/
